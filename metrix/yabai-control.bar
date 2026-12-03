@@ -1,0 +1,838 @@
+<bar protocol-version="0" version="1.1.0" id="yabai-control" title="yabai"
+     description="在菜单栏实时显示 yabai 当前桌面空间、布局模式与窗口状态，并在弹出面板中快速切换、控制与速查快捷键。"
+     category="utilities"
+     icon="data:image/svg+xml,%3Csvg%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22currentColor%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpath%20d%3D%22M4%203h16a1%201%200%200%201%201%201v16a1%201%200%200%201-1%201H4a1%201%200%200%201-1-1V4a1%201%200%200%201%201-1zm1%202v14h6V5H5zm8%200v6h6V5h-6zm0%208v6h6v-6h-6z%22%2F%3E%3C%2Fsvg%3E"
+     placements="menubar" open-mode="flyout" material="glass" refresh="5s">
+  <permissions>
+    <file path="~/.local/state/metrix-bar/yabai/" />
+    <network origin="http://127.0.0.1:17429" />
+  </permissions>
+
+  <docs><![CDATA[配合本机 yabai + 本地回环控制桥（127.0.0.1:17429）使用。
+- 菜单栏实时展示当前桌面编号、布局模式（BSP / STACK / FLOAT）及窗口徽标（浮 / 全 / 顶）。
+- 点击菜单栏图标打开原生控制面板，支持切换桌面、切换布局、聚焦窗口、平衡尺寸与切换紧凑零边距。]]></docs>
+
+  <script apis="watch"><![CDATA[
+const SNAPSHOT_DIR = "~/.local/state/metrix-bar/yabai/";
+const SNAPSHOT_FILE = "~/.local/state/metrix-bar/yabai/snapshot.json";
+const BRIDGE_URL = "http://127.0.0.1:17429";
+
+const SVG_BSP = '<svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm1 2v14h6V5H5zm8 0v6h6V5h-6zm0 8v6h6v-6h-6z"/></svg>';
+const SVG_STACK = '<svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M4 6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6zm2 1v10h12V7H6zm1-4h10a1 1 0 1 1 0 2H7a1 1 0 1 1 0-2zm2-2h6a1 1 0 1 1 0 2H9a1 1 0 1 1 0-2z"/></svg>';
+const SVG_FLOAT = '<svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M4 4h11a1 1 0 0 1 1 1v3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-3H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1 2v9h3V9a1 1 0 0 1 1-1h5V6H5zm5 4v9h9v-9h-9z"/></svg>';
+const SVG_OFFLINE = '<svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9zm0 16a7 7 0 1 1 7-7 7 7 0 0 1-7 7zm-1-11h2v5h-2zm0 6.5h2v2h-2z"/></svg>';
+
+const TRAY_ICONS = {
+  bsp: "data:image/svg+xml," + encodeURIComponent(SVG_BSP),
+  stack: "data:image/svg+xml," + encodeURIComponent(SVG_STACK),
+  float: "data:image/svg+xml," + encodeURIComponent(SVG_FLOAT),
+  offline: "data:image/svg+xml," + encodeURIComponent(SVG_OFFLINE),
+};
+
+const LAYOUTS = ["bsp", "stack", "float"];
+const LAYOUT_META = {
+  bsp: { label: "BSP", short: "平铺", cn: "自动平铺", svg: SVG_BSP },
+  stack: { label: "STACK", short: "堆叠", cn: "堆叠模式", svg: SVG_STACK },
+  float: { label: "FLOAT", short: "浮动", cn: "自由浮动", svg: SVG_FLOAT },
+};
+
+const SHORTCUT_GROUPS = [
+  {
+    id: "window",
+    title: "窗口导航与平铺排布",
+    items: [
+      { label: "切换窗口焦点", note: "Stack 模式 ⌥J/K 自动翻栈", keys: "⌥ H J K L" },
+      { label: "与相邻窗口交换位置", keys: "⇧⌥ H J K L" },
+      { label: "移动并重新嵌入平铺树", note: "Warp", keys: "⌃⌥ H J K L" },
+      { label: "微调当前窗口尺寸", note: "自动适配边缘", keys: "⌥ ← → ↑ ↓" },
+      { label: "一键平衡所有窗口大小", keys: "⇧⌥ 0" },
+      { label: "切换水平 / 垂直分割方向", keys: "⌥ E" },
+      { label: "顺时针 90° / 逆时针 270° 旋转", keys: "⌥ R / ⇧⌥ R" },
+      { label: "水平 / 垂直镜像翻转布局", keys: "⌥ Y / ⌥ X" },
+    ],
+  },
+  {
+    id: "space",
+    title: "桌面空间与布局模式",
+    items: [
+      { label: "直达第 1~6 个桌面", note: "原生 ⌃1~6 亦有效", keys: "⌥ 1 ~ 6" },
+      { label: "最近两个桌面快速来回跳", keys: "⌥ Z" },
+      { label: "切换到上一个 / 下一个桌面", keys: "⌃⌥ Z / C" },
+      { label: "发送窗口到指定 / 最近桌面", keys: "⇧⌥ 1~6 / Z" },
+      { label: "新建桌面并移入 / 销毁桌面", keys: "⇧⌃⌥ N / W" },
+      { label: "循环切换布局", note: "BSP → STACK → FLOAT", keys: "⌥ M" },
+      { label: "直切 BSP / STACK / FLOAT", keys: "⌃⌥ B / S / F" },
+      { label: "Stack 模式切换下/上一窗", keys: "⌥ N / P" },
+      { label: "切换紧凑零边距 / 常规边距", keys: "⌥ G" },
+    ],
+  },
+  {
+    id: "state",
+    title: "窗口状态与鼠标协同",
+    items: [
+      { label: "窗口铺满当前平铺区 / 还原", note: "替代绿灯全屏", keys: "⌥ F" },
+      { label: "父级分屏容器内最大化", keys: "⇧⌥ F" },
+      { label: "切换浮动窗口并居中", keys: "⌥ T" },
+      { label: "浮窗贴边", note: "左半 / 右半 / 铺满 / 居中", keys: "⇧⌥ ← → ↑ ↓" },
+      { label: "跨桌面置顶 + 画中画小窗", note: "Sticky + PiP", keys: "⌥ S" },
+      { label: "任意位置拖拽移动 / 缩放", keys: "fn + 左/右键拖" },
+    ],
+  },
+  {
+    id: "ops",
+    title: "多显示器与日常维护",
+    items: [
+      { label: "切显示器焦点 / 发送窗口", note: "发送加 ⇧", keys: "⌃⌥ ← / →" },
+      { label: "重启 yabai / skhd / borders", keys: "⌃⌥⌘ R" },
+      { label: "安全升级 yabai", note: "自动刷新 sudoers 哈希", keys: "yabai-upgrade" },
+      { label: "单独修复 SA 免密校验", keys: "yabai-fix-sa" },
+      { label: "查当前窗口 App 名", note: "写浮窗规则用", keys: "yabai -m query --windows --window" },
+    ],
+  },
+];
+
+let state = null;
+let loading = true;
+let busyAction = "";
+let bridgeOnline = false;
+let loadError = "";
+let watchToken = null;
+let expandedSpace = null;
+let pendingFetch = null;
+let panelTab = "control";
+let guideQuery = "";
+
+const h = (type, props, children = [], key) => ({ type, props, children, key });
+const txt = (value, props = {}, key) => h("Text", { text: String(value), ...props }, [], key);
+
+function applyState(next, fromBridge) {
+  if (!next || typeof next !== "object") return;
+  state = next;
+  loading = false;
+  if (fromBridge) bridgeOnline = true;
+  loadError = next.ok === false ? (next.error || "yabai 未运行") : "";
+  const curIdx = next.focusedSpace?.index ?? null;
+  if (expandedSpace === null && curIdx !== null) {
+    expandedSpace = curIdx;
+  }
+}
+
+async function readSnapshotFile() {
+  try {
+    const raw = await $metrix.readFile(SNAPSHOT_FILE);
+    const parsed = JSON.parse(raw);
+    applyState(parsed, false);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchLiveState() {
+  if (pendingFetch) return pendingFetch;
+  pendingFetch = (async () => {
+    try {
+      const res = await fetch(`${BRIDGE_URL}/state`);
+      if (res.ok) {
+        const data = await res.json();
+        applyState(data, true);
+        return;
+      }
+      bridgeOnline = false;
+    } catch {
+      bridgeOnline = false;
+    }
+
+    const okFile = await readSnapshotFile();
+    if (!okFile) {
+      loading = false;
+      if (!state) {
+        loadError = "未连接到 yabai 控制桥或快照文件";
+      }
+    }
+  })().finally(() => {
+    pendingFetch = null;
+  });
+  return pendingFetch;
+}
+
+async function runAction(action, extra = {}) {
+  if (busyAction) return;
+  busyAction = action;
+  $metrix.invalidate();
+  try {
+    const res = await fetch(`${BRIDGE_URL}/action`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, ...extra }),
+    });
+    const data = await res.json();
+    applyState(data, true);
+    if (data.actionOk === false && data.actionError) {
+      $metrix.toast(`操作失败：${data.actionError}`);
+    }
+  } catch {
+    bridgeOnline = false;
+    $metrix.toast("控制桥离线，请检查 yabai_bridge 服务");
+  } finally {
+    busyAction = "";
+    $metrix.invalidate();
+  }
+}
+
+async function startWatch() {
+  if (watchToken) return;
+  try {
+    if (await $metrix.caniuse("watch.start")) {
+      const res = await $metrix.system("watch.start", { path: SNAPSHOT_DIR });
+      watchToken = typeof res === "string" ? res : res?.token ?? null;
+    }
+  } catch {
+    watchToken = null;
+  }
+}
+
+async function stopWatch() {
+  if (!watchToken) return;
+  const tok = watchToken;
+  watchToken = null;
+  try {
+    await $metrix.system("watch.stop", { token: tok });
+  } catch {
+    // ignore cleanup error
+  }
+}
+
+function getTraySummary() {
+  if (loading && !state) {
+    return { title: "…", icon: TRAY_ICONS.bsp, iconTemplate: true, tooltip: "正在读取 yabai 状态" };
+  }
+  if (!state || state.ok === false || !state.focusedSpace) {
+    return {
+      title: "离线",
+      icon: TRAY_ICONS.offline,
+      iconTemplate: true,
+      error: loadError || "yabai 未运行",
+      tooltip: loadError || "yabai 未运行",
+    };
+  }
+
+  const sp = state.focusedSpace;
+  const win = state.focusedWindow;
+  const layout = sp.type || "bsp";
+  const meta = LAYOUT_META[layout] || { label: layout.toUpperCase() };
+
+  let layoutText = meta.label;
+  if (layout === "stack" && win && win.stackIndex > 0 && sp.stackTotal > 0) {
+    layoutText = `STACK ${win.stackIndex}/${sp.stackTotal}`;
+  }
+
+  const badges = [];
+  if (win) {
+    if (layout !== "float" && win.isFloating) badges.push("浮");
+    if (win.hasFullscreenZoom) badges.push("全");
+    if (win.isSticky) badges.push("顶");
+  }
+
+  const title = badges.length
+    ? `${sp.index} · ${layoutText} · ${badges.join("")}`
+    : `${sp.index} · ${layoutText}`;
+
+  const appTip = win?.app ? ` · ${win.app}` : "";
+  return {
+    title,
+    icon: TRAY_ICONS[layout] || TRAY_ICONS.bsp,
+    iconTemplate: true,
+    tooltip: `桌面 ${sp.index} (${meta.cn || layoutText})${appTip}`,
+  };
+}
+
+function buildTrayMenu() {
+  const spaces = state?.spaces || [];
+  const curLayout = state?.focusedSpace?.type || "bsp";
+  const items = [];
+
+  for (const sp of spaces.slice(0, 6)) {
+    const meta = LAYOUT_META[sp.type] || { label: String(sp.type || "").toUpperCase() };
+    const appNames = (sp.windows || []).map(w => w.app).filter(Boolean);
+    const uniqueApps = [...new Set(appNames)].slice(0, 2).join(", ");
+    const suffix = uniqueApps ? ` — ${uniqueApps}` : "";
+    items.push({
+      label: `桌面 ${sp.index} [${meta.label}]${suffix}`,
+      checked: sp.hasFocus,
+      disabled: !bridgeOnline,
+      onClick: () => runAction("focus_space", { index: sp.index }),
+    });
+  }
+
+  if (items.length) items.push({ separator: true });
+
+  for (const key of LAYOUTS) {
+    items.push({
+      label: `${LAYOUT_META[key].label} · ${LAYOUT_META[key].cn}`,
+      radio: curLayout === key,
+      disabled: !bridgeOnline,
+      onClick: () => runAction("set_layout", { layout: key }),
+    });
+  }
+
+  items.push({ separator: true });
+  items.push({
+    label: "平衡所有窗口大小",
+    shortcut: "Shift+Option+0",
+    disabled: !bridgeOnline,
+    onClick: () => runAction("balance"),
+  });
+  items.push({
+    label: "切换紧凑零边距",
+    shortcut: "Option+G",
+    disabled: !bridgeOnline,
+    onClick: () => runAction("toggle_padding"),
+  });
+  items.push({
+    label: "快捷键与使用指南",
+    onClick: () => {
+      panelTab = "guide";
+      $metrix.invalidate();
+      return $metrix.panel.open();
+    },
+  });
+  items.push({
+    label: "重启 yabai & skhd",
+    disabled: !bridgeOnline,
+    onClick: () => runAction("restart"),
+  });
+
+  return items;
+}
+
+function actionButton(key, label, hint, onClick, disabled = false, accent = false) {
+  return h("ButtonBase", {
+    grow: 1,
+    basis: 0,
+    height: 36,
+    padding: [4, 8],
+    radius: 8,
+    cursor: disabled ? "default" : "pointer",
+    disabled,
+    background: accent ? "accent" : "surface",
+    ...(disabled ? {} : {
+      hover: { background: accent ? "accentHover" : "surfaceHover" },
+      pressed: { background: accent ? "accentPressed" : "surfacePressed" },
+    }),
+    onClick,
+  }, [
+    h("Column", { alignItems: "center", justify: "center", gap: 1, fillWidth: true, ignoreInput: true }, [
+      txt(label, { fontSize: 11, fontWeight: 600, textColor: accent ? "accentText" : "text", singleLine: true }),
+      ...(hint ? [txt(hint, { fontSize: 9, textColor: accent ? "accentText" : "textMuted", singleLine: true })] : []),
+    ]),
+  ], key);
+}
+
+function renderHero() {
+  const sp = state?.focusedSpace;
+  const win = state?.focusedWindow;
+  const layout = sp?.type || "bsp";
+  const meta = LAYOUT_META[layout] || { label: layout.toUpperCase(), cn: layout, svg: SVG_BSP };
+
+  const tags = [];
+  if (win && layout !== "float" && win.isFloating) tags.push("浮窗");
+  if (win && win.hasFullscreenZoom) tags.push("全屏");
+  if (win && win.isSticky) tags.push("置顶");
+
+  const subtitle = win?.app
+    ? `${win.app}${win.title && win.title !== win.app ? ` · ${win.title}` : ""}`
+    : "当前桌面无聚焦窗口";
+
+  return h("Row", {
+    alignItems: "center",
+    gap: 12,
+    padding: [12, 14],
+    radius: 12,
+    background: "accentSubtle",
+    shrink: 0,
+  }, [
+    h("Column", {
+      width: 48,
+      height: 48,
+      radius: 10,
+      background: "accent",
+      alignItems: "center",
+      justify: "center",
+      shrink: 0,
+    }, [
+      txt(sp ? String(sp.index) : "—", { fontSize: 22, fontWeight: 700, textColor: "accentText", fontFeatures: "tnum" }, "hero-space-index"),
+    ]),
+    h("Column", { grow: 1, shrink: 1, minWidth: 0, gap: 4 }, [
+      h("Row", { alignItems: "center", gap: 6 }, [
+        h("Icon", { svg: meta.svg, width: 14, height: 14, textColor: "accent" }),
+        txt(`${meta.label} · ${meta.cn}`, { fontSize: 14, fontWeight: 700 }, "hero-layout-label"),
+        ...tags.map((t, i) => h("Badge", { text: t, background: "surface", textColor: "warning" }, [], `hero-tag-${i}`)),
+      ]),
+      txt(subtitle, { fontSize: 11, textColor: "textMuted", singleLine: true }, "hero-window-subtitle"),
+    ]),
+    h("Column", { alignItems: "end", gap: 2, shrink: 0 }, [
+      txt(sp ? String(sp.windowCount) : "0", { fontSize: 20, fontWeight: 700, fontFeatures: "tnum" }, "hero-win-count"),
+      txt("窗口", { fontSize: 10, textColor: "textMuted" }),
+    ]),
+  ], "hero-card");
+}
+
+function renderSpaceCard(sp) {
+  const isCurrent = sp.hasFocus;
+  const isOpen = expandedSpace === sp.index;
+  const meta = LAYOUT_META[sp.type] || { label: String(sp.type || "").toUpperCase(), svg: SVG_BSP };
+  const wins = sp.windows || [];
+  const appSummary = [...new Set(wins.map(w => w.app).filter(Boolean))].slice(0, 3).join("、");
+
+  return h("Column", {
+    radius: 10,
+    background: isCurrent ? "accentSubtle" : "surface",
+    ...(isCurrent ? { border: [1, "accent"] } : {}),
+  }, [
+    h("Row", { alignItems: "center", padding: [6, 8], gap: 8 }, [
+      h("ButtonBase", {
+        grow: 1,
+        shrink: 1,
+        minWidth: 0,
+        padding: [4, 6],
+        radius: 7,
+        cursor: bridgeOnline ? "pointer" : "default",
+        ...(bridgeOnline ? { hover: { background: "surfaceHover" }, pressed: { background: "surfacePressed" } } : {}),
+        onClick: () => {
+          expandedSpace = sp.index;
+          if (!isCurrent && bridgeOnline) {
+            return runAction("focus_space", { index: sp.index });
+          }
+          $metrix.invalidate();
+        },
+      }, [
+        h("Row", { alignItems: "center", gap: 8, fillWidth: true, ignoreInput: true }, [
+          h("Row", {
+            width: 24,
+            height: 24,
+            radius: 6,
+            alignItems: "center",
+            justify: "center",
+            shrink: 0,
+            background: isCurrent ? "accent" : "surfaceHover",
+          }, [
+            txt(String(sp.index), {
+              fontSize: 12,
+              fontWeight: 700,
+              textColor: isCurrent ? "accentText" : "text",
+              fontFeatures: "tnum",
+            }),
+          ]),
+          h("Column", { grow: 1, shrink: 1, minWidth: 0, gap: 1 }, [
+            h("Row", { alignItems: "center", gap: 6 }, [
+              txt(`桌面 ${sp.index}`, { fontSize: 12, fontWeight: 650, singleLine: true }),
+              txt(meta.label, { fontSize: 10, fontWeight: 600, textColor: isCurrent ? "accent" : "textMuted" }),
+              ...(isCurrent ? [txt("当前", { fontSize: 10, fontWeight: 600, textColor: "accent" })] : []),
+            ]),
+            txt(appSummary || "空桌面", { fontSize: 10, textColor: "textMuted", singleLine: true }),
+          ]),
+          txt(`${sp.windowCount}`, { fontSize: 11, fontWeight: 600, textColor: "textMuted", fontFeatures: "tnum" }),
+        ]),
+      ], `space-select-${sp.index}`),
+      ...(wins.length > 0 ? [
+        h("ButtonBase", {
+          width: 24,
+          height: 24,
+          radius: 6,
+          alignItems: "center",
+          justify: "center",
+          cursor: "pointer",
+          hover: { background: "surfaceHover" },
+          onClick: () => {
+            expandedSpace = isOpen ? -1 : sp.index;
+            $metrix.invalidate();
+          },
+        }, [
+          txt(isOpen ? "⌄" : "›", { fontSize: 14, textColor: "textMuted", ignoreInput: true }),
+        ], `space-expand-${sp.index}`),
+      ] : []),
+    ]),
+    ...(isOpen && wins.length > 0 ? [
+      h("Column", { padding: [0, 10, 8, 10], gap: 3 }, [
+        h("Divider", {}),
+        ...wins.map(w => h("Row", {
+          alignItems: "center",
+          gap: 6,
+          padding: [3, 6],
+          radius: 6,
+          hover: { background: "surfaceHover" },
+        }, [
+          h("ButtonBase", {
+            grow: 1,
+            shrink: 1,
+            minWidth: 0,
+            padding: [2, 2],
+            radius: 5,
+            cursor: bridgeOnline ? "pointer" : "default",
+            onClick: () => {
+              if (bridgeOnline) return runAction("focus_window", { id: w.id, space: sp.index });
+            },
+          }, [
+            h("Row", { alignItems: "center", gap: 6, fillWidth: true, ignoreInput: true }, [
+              txt(w.hasFocus ? "●" : "·", { fontSize: 10, textColor: w.hasFocus ? "accent" : "textMuted" }),
+              txt(w.app || "窗口", { fontSize: 11, fontWeight: w.hasFocus ? 700 : 500, singleLine: true }),
+              ...(w.title && w.title !== w.app
+                ? [txt(w.title, { grow: 1, shrink: 1, minWidth: 0, fontSize: 10, textColor: "textMuted", singleLine: true })]
+                : [h("Spacer", {})]),
+            ]),
+          ], `win-focus-${w.id}`),
+          h("ButtonBase", {
+            padding: [2, 6],
+            radius: 5,
+            background: w.isFloating ? "accentSubtle" : "surface",
+            cursor: bridgeOnline ? "pointer" : "default",
+            ...(bridgeOnline ? { hover: { background: "surfaceHover" } } : {}),
+            onClick: () => {
+              if (bridgeOnline) return runAction("toggle_window_float", { id: w.id });
+            },
+          }, [
+            txt(w.isFloating ? "浮窗" : "平铺", {
+              fontSize: 10,
+              fontWeight: 600,
+              textColor: w.isFloating ? "warning" : "textMuted",
+              ignoreInput: true,
+            }),
+          ], `win-float-${w.id}`),
+        ], `win-row-${w.id}`)),
+      ], `space-wins-${sp.index}`),
+    ] : []),
+  ], `space-card-${sp.index}`);
+}
+
+function renderTabBar() {
+  const tabs = [
+    { id: "control", label: "工作区控制" },
+    { id: "guide", label: "快捷键指南" },
+  ];
+  return h("Row", {
+    padding: 3,
+    gap: 3,
+    radius: 9,
+    background: "surface",
+    shrink: 0,
+  }, tabs.map(tab => {
+    const active = panelTab === tab.id;
+    return h("ButtonBase", {
+      grow: 1,
+      basis: 0,
+      height: 26,
+      radius: 7,
+      alignItems: "center",
+      justify: "center",
+      cursor: "pointer",
+      ...(active ? { background: "accent" } : {}),
+      hover: { background: active ? "accentHover" : "surfaceHover" },
+      pressed: { background: active ? "accentPressed" : "surfacePressed" },
+      onClick: () => {
+        panelTab = tab.id;
+        $metrix.invalidate();
+      },
+    }, [
+      txt(tab.label, {
+        fontSize: 11,
+        fontWeight: active ? 700 : 500,
+        textColor: active ? "accentText" : "text",
+        singleLine: true,
+        ignoreInput: true,
+      }),
+    ], `tab-${tab.id}`);
+  }), "panel-tabs");
+}
+
+function renderGuideTab() {
+  const q = guideQuery.trim().toLowerCase();
+  const filteredGroups = SHORTCUT_GROUPS.map(group => {
+    const items = q
+      ? group.items.filter(it =>
+          [group.title, it.label, it.note || "", it.keys].some(v => v.toLowerCase().includes(q))
+        )
+      : group.items;
+    return { ...group, items };
+  }).filter(g => g.items.length > 0);
+
+  return h("Column", { grow: 1, minHeight: 0, gap: 8, fillWidth: true }, [
+    h("Row", { alignItems: "center", gap: 6, shrink: 0 }, [
+      h("TextInput", {
+        value: guideQuery,
+        placeholder: "搜索快捷键、功能或命令（如 浮窗 / 旋转 / 升级）",
+        grow: 1,
+        onChange: val => {
+          guideQuery = val;
+          $metrix.invalidate();
+        },
+      }, [], "guide-search"),
+      ...(guideQuery ? [
+        h("ButtonBase", {
+          height: 28,
+          padding: [0, 8],
+          radius: 7,
+          background: "surface",
+          cursor: "pointer",
+          hover: { background: "surfaceHover" },
+          onClick: () => {
+            guideQuery = "";
+            $metrix.invalidate();
+          },
+        }, [txt("清空", { fontSize: 11, textColor: "textMuted", ignoreInput: true })], "guide-clear"),
+      ] : []),
+    ]),
+
+    h("Row", {
+      padding: [6, 10],
+      radius: 8,
+      background: "accentSubtle",
+      alignItems: "center",
+      gap: 6,
+      shrink: 0,
+    }, [
+      txt("建议每桌面放 1~3 个窗口，用 ⌥1~6 / ⌥Z 瞬切；⌥ Option 为核心主键，⇧ 移动/交换，⌃ 布局/空间。", {
+        fontSize: 10,
+        textColor: "text",
+        wrap: true,
+        grow: 1,
+      }, "guide-tip"),
+    ]),
+
+    h("Scroll", { grow: 1, minHeight: 0, fillWidth: true }, [
+      filteredGroups.length > 0
+        ? h("Column", { gap: 8, fillWidth: true }, filteredGroups.map(group =>
+            h("Column", { padding: [9, 10], gap: 5, radius: 10, background: "surface" }, [
+              txt(group.title, { fontSize: 11, fontWeight: 700, textColor: "accent" }, `guide-group-title-${group.id}`),
+              h("Divider", {}),
+              ...group.items.map((it, idx) =>
+                h("Row", { alignItems: "center", gap: 8, padding: [2, 0] }, [
+                  h("Column", { grow: 1, shrink: 1, minWidth: 0, gap: 1 }, [
+                    txt(it.label, { fontSize: 11, fontWeight: 550, singleLine: true }),
+                    ...(it.note ? [txt(it.note, { fontSize: 9, textColor: "textMuted", singleLine: true })] : []),
+                  ]),
+                  h("Row", {
+                    padding: [3, 7],
+                    radius: 6,
+                    background: "surfaceHover",
+                    shrink: 0,
+                  }, [
+                    txt(it.keys, {
+                      fontSize: 10,
+                      fontWeight: 700,
+                      textColor: "text",
+                      fontFeatures: "tnum",
+                      singleLine: true,
+                    }),
+                  ]),
+                ], `guide-row-${group.id}-${idx}`)
+              ),
+            ], `guide-group-${group.id}`)
+          ))
+        : h("Column", { padding: 28, alignItems: "center", justify: "center" }, [
+            txt("没有匹配的快捷键或说明", { fontSize: 12, textColor: "textMuted" }, "guide-empty"),
+          ]),
+    ], "guide-scroll"),
+  ], "guide-view");
+}
+
+function renderPanel() {
+  const spaces = state?.spaces || [];
+  const curLayout = state?.focusedSpace?.type || "bsp";
+  const controlsDisabled = !bridgeOnline || Boolean(busyAction) || !state?.ok;
+
+  if (panelTab === "guide") {
+    return h("Column", {
+      preferredWidth: 376,
+      preferredHeight: 500,
+      padding: 12,
+      gap: 10,
+      fill: true,
+    }, [
+      renderTabBar(),
+      renderGuideTab(),
+    ]);
+  }
+
+  if (loading && !state) {
+    return h("Column", {
+      preferredWidth: 376,
+      preferredHeight: 280,
+      padding: 16,
+      gap: 12,
+      fill: true,
+    }, [
+      renderTabBar(),
+      h("Column", { grow: 1, alignItems: "center", justify: "center", gap: 10 }, [
+        h("Spinner", { size: 20 }),
+        txt("正在读取 yabai 状态…", { fontSize: 12, textColor: "textMuted" }, "loading-text"),
+      ]),
+    ]);
+  }
+
+  if (!state || state.ok === false) {
+    return h("Column", {
+      preferredWidth: 376,
+      preferredHeight: 280,
+      padding: 16,
+      gap: 12,
+      fill: true,
+    }, [
+      renderTabBar(),
+      h("Column", { grow: 1, alignItems: "center", justify: "center", gap: 10 }, [
+        h("Icon", { svg: SVG_OFFLINE, width: 28, height: 28, textColor: "warning" }),
+        txt(loadError || "yabai 当前未运行", { fontSize: 13, fontWeight: 600 }, "error-title"),
+        txt("请确认 yabai 与本地控制桥已启动，或点击重试。", { fontSize: 11, textColor: "textMuted" }),
+        h("Row", { gap: 8 }, [
+          actionButton("retry-btn", "重新检测", "", () => fetchLiveState().then(() => $metrix.invalidate()), false, true),
+        ]),
+      ]),
+    ]);
+  }
+
+  const updatedText = state.updatedAt
+    ? `更新于 ${new Date(state.updatedAt).toTimeString().slice(0, 8)}`
+    : "";
+
+  return h("Column", {
+    preferredWidth: 376,
+    preferredHeight: 500,
+    padding: 12,
+    gap: 10,
+    fill: true,
+  }, [
+    renderTabBar(),
+    renderHero(),
+
+    ...(!bridgeOnline ? [
+      h("Row", {
+        padding: [6, 10],
+        radius: 8,
+        background: "surface",
+        alignItems: "center",
+        gap: 6,
+      }, [
+        txt("只读模式：本地控制桥未连接（仅展示快照）", { fontSize: 10, textColor: "warning", grow: 1 }),
+      ], "bridge-warning"),
+    ] : []),
+
+    h("Row", { alignItems: "center", gap: 8, shrink: 0 }, [
+      txt("当前布局", { fontSize: 11, fontWeight: 600, textColor: "textMuted", shrink: 0 }),
+      h("Row", {
+        grow: 1,
+        padding: 3,
+        gap: 3,
+        radius: 9,
+        background: "surface",
+      }, LAYOUTS.map(key => {
+        const active = key === curLayout;
+        const m = LAYOUT_META[key];
+        return h("ButtonBase", {
+          grow: 1,
+          basis: 0,
+          height: 26,
+          radius: 7,
+          alignItems: "center",
+          justify: "center",
+          disabled: controlsDisabled,
+          cursor: controlsDisabled ? "default" : "pointer",
+          ...(active ? { background: "accent" } : {}),
+          ...(controlsDisabled ? {} : {
+            hover: { background: active ? "accentHover" : "surfaceHover" },
+            pressed: { background: active ? "accentPressed" : "surfacePressed" },
+          }),
+          onClick: () => {
+            if (!active) return runAction("set_layout", { layout: key });
+          },
+        }, [
+          txt(`${m.label} ${m.short}`, {
+            fontSize: 11,
+            fontWeight: active ? 700 : 500,
+            textColor: active ? "accentText" : "text",
+            singleLine: true,
+            ignoreInput: true,
+          }),
+        ], `layout-btn-${key}`);
+      }), "layout-segmented"),
+    ]),
+
+    h("Scroll", { grow: 1, minHeight: 0, fillWidth: true }, [
+      spaces.length > 0
+        ? h("Column", { gap: 6, fillWidth: true }, spaces.map(renderSpaceCard))
+        : h("Column", { padding: 24, alignItems: "center", justify: "center" }, [
+            txt("未检测到桌面空间", { fontSize: 12, textColor: "textMuted" }, "empty-spaces"),
+          ]),
+    ], "spaces-scroll"),
+
+    h("Divider", {}),
+
+    h("Row", { gap: 6, shrink: 0 }, [
+      actionButton("act-balance", "平衡尺寸", "⇧⌥0", () => runAction("balance"), controlsDisabled),
+      actionButton("act-padding", "紧凑边距", "⌥G", () => runAction("toggle_padding"), controlsDisabled),
+      actionButton("act-float", "浮窗居中", "⌥T", () => runAction("toggle_float"), controlsDisabled),
+      actionButton("act-zoom", "窗口铺满", "⌥F", () => runAction("toggle_zoom"), controlsDisabled),
+    ]),
+
+    h("Row", { alignItems: "center", gap: 8, shrink: 0 }, [
+      txt(
+        busyAction ? "正在执行操作…" : `${bridgeOnline ? "已连接控制桥" : "只读快照"}${updatedText ? ` · ${updatedText}` : ""}`,
+        { fontSize: 10, textColor: "textMuted", grow: 1, singleLine: true },
+        "footer-status"
+      ),
+      h("ButtonBase", {
+        height: 24,
+        padding: [0, 8],
+        radius: 6,
+        background: "surface",
+        cursor: "pointer",
+        hover: { background: "surfaceHover" },
+        onClick: () => fetchLiveState().then(() => $metrix.invalidate()),
+      }, [txt("刷新", { fontSize: 10, fontWeight: 600, ignoreInput: true })], "btn-refresh"),
+      h("ButtonBase", {
+        height: 24,
+        padding: [0, 8],
+        radius: 6,
+        background: "surface",
+        disabled: controlsDisabled,
+        cursor: controlsDisabled ? "default" : "pointer",
+        ...(controlsDisabled ? {} : { hover: { background: "surfaceHover" } }),
+        onClick: () => runAction("restart"),
+      }, [txt("重启服务", { fontSize: 10, fontWeight: 600, textColor: "warning", ignoreInput: true })], "btn-restart"),
+    ]),
+  ]);
+}
+
+export default {
+  async scheduled() {
+    await fetchLiveState();
+  },
+
+  async event(name, payload) {
+    if (name === "lifecycle") {
+      if (payload?.type === "start") {
+        await startWatch();
+      } else if (payload?.type === "stop") {
+        await stopWatch();
+      } else if (payload?.type === "expand") {
+        await fetchLiveState();
+      }
+      return;
+    }
+
+    if (name === "system" && payload?.type === "watch") {
+      const ok = await readSnapshotFile();
+      if (!ok) await fetchLiveState();
+    }
+  },
+
+  render() {
+    const tray = getTraySummary();
+    tray.menu = buildTrayMenu();
+    return {
+      tray,
+      panel: renderPanel(),
+    };
+  },
+};
+]]></script>
+</bar>

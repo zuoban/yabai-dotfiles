@@ -1,0 +1,95 @@
+# ==============================================================================
+# skhd 快捷键配置 (~/.config/skhd/skhdrc) — 可迁移通用版
+# 说明：alt = Option (⌥)，shift = Shift (⇧)，ctrl = Control (⌃)，cmd = Command (⌘)
+# ==============================================================================
+
+# 1. 智能切换窗口焦点 (Option + h/j/k/l；Stack 模式自动翻栈)
+alt - h : yabai -m window --focus west  || yabai -m display --focus west
+alt - l : yabai -m window --focus east  || yabai -m display --focus east
+alt - j : yabai -m window --focus south || yabai -m window --focus stack.next || yabai -m window --focus stack.first
+alt - k : yabai -m window --focus north || yabai -m window --focus stack.prev || yabai -m window --focus stack.last
+
+# 2. 交换窗口位置 (Shift + Option + h/j/k/l)
+shift + alt - h : yabai -m window --swap west
+shift + alt - j : yabai -m window --swap south
+shift + alt - k : yabai -m window --swap north
+shift + alt - l : yabai -m window --swap east
+
+# 3. 移动并重新嵌入平铺树 (Control + Option + h/j/k/l)
+ctrl + alt - h : yabai -m window --warp west
+ctrl + alt - j : yabai -m window --warp south
+ctrl + alt - k : yabai -m window --warp north
+ctrl + alt - l : yabai -m window --warp east
+
+# 4. 调整窗口大小 & 浮窗快速贴边
+alt - left  : yabai -m window --resize left:-40:0  || yabai -m window --resize right:-40:0
+alt - right : yabai -m window --resize right:40:0  || yabai -m window --resize left:40:0
+alt - up    : yabai -m window --resize top:0:-40   || yabai -m window --resize bottom:0:-40
+alt - down  : yabai -m window --resize bottom:0:40 || yabai -m window --resize top:0:40
+
+shift + alt - left  : yabai -m window --grid 1:2:0:0:1:1
+shift + alt - right : yabai -m window --grid 1:2:1:0:1:1
+shift + alt - up    : yabai -m window --grid 1:1:0:0:1:1
+shift + alt - down  : yabai -m window --grid 6:6:1:1:4:4
+
+shift + alt - 0 : yabai -m space --balance
+
+# 5. 窗口状态切换
+alt - f         : yabai -m window --toggle zoom-fullscreen && "$HOME/.config/yabai/sync_metrix.sh"
+shift + alt - f : yabai -m window --toggle zoom-parent && "$HOME/.config/yabai/sync_metrix.sh"
+alt - t         : yabai -m window --toggle float --grid 6:6:1:1:4:4 && "$HOME/.config/yabai/sync_metrix.sh"
+alt - s         : yabai -m window --toggle sticky --toggle pip && "$HOME/.config/yabai/sync_metrix.sh"
+alt - g         : yabai -m space --toggle padding; yabai -m space --toggle gap
+alt - e         : yabai -m window --toggle split
+alt - r         : yabai -m space --rotate 90
+shift + alt - r : yabai -m space --rotate 270
+alt - y         : yabai -m space --mirror y-axis
+alt - x         : yabai -m space --mirror x-axis
+
+# 6. 桌面布局模式切换 & Stack 堆叠窗口切换
+alt - m        : "$HOME/.config/yabai/cycle_layout.sh"
+ctrl + alt - b : yabai -m space --layout bsp && "$HOME/.config/yabai/sync_metrix.sh"
+ctrl + alt - s : yabai -m space --layout stack && "$HOME/.config/yabai/sync_metrix.sh"
+ctrl + alt - f : yabai -m space --layout float && "$HOME/.config/yabai/sync_metrix.sh"
+
+alt - n : yabai -m window --focus stack.next || yabai -m window --focus stack.first
+alt - p : yabai -m window --focus stack.prev || yabai -m window --focus stack.last
+
+# 7. 桌面空间管理（兼容 macOS 27+：通过系统原生 Control+1~6 / Control+左右 转发）
+alt - 1 : skhd -k "ctrl - 1"
+alt - 2 : skhd -k "ctrl - 2"
+alt - 3 : skhd -k "ctrl - 3"
+alt - 4 : skhd -k "ctrl - 4"
+alt - 5 : skhd -k "ctrl - 5"
+alt - 6 : skhd -k "ctrl - 6"
+
+alt - z : idx="$(PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" yabai -m query --spaces --space recent | PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" jq '.index')" && [ "$idx" -ge 1 ] && [ "$idx" -le 6 ] && skhd -k "ctrl - $idx"
+
+ctrl + alt - z : skhd -k "ctrl - left"
+ctrl + alt - c : skhd -k "ctrl - right"
+
+shift + alt - 1 : yabai -m window --space 1 && skhd -k "ctrl - 1"
+shift + alt - 2 : yabai -m window --space 2 && skhd -k "ctrl - 2"
+shift + alt - 3 : yabai -m window --space 3 && skhd -k "ctrl - 3"
+shift + alt - 4 : yabai -m window --space 4 && skhd -k "ctrl - 4"
+shift + alt - 5 : yabai -m window --space 5 && skhd -k "ctrl - 5"
+shift + alt - 6 : yabai -m window --space 6 && skhd -k "ctrl - 6"
+
+shift + alt - z : idx="$(PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" yabai -m query --spaces --space recent | PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" jq '.index')" && [ "$idx" -ge 1 ] && [ "$idx" -le 6 ] && yabai -m window --space "$idx" && skhd -k "ctrl - $idx"
+
+shift + ctrl + alt - n : yabai -m space --create && \
+                         index="$(PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" yabai -m query --spaces --display | PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" jq 'map(select(."is-native-fullscreen" == false))[-1].index')" && \
+                         yabai -m window --space "${index}" && \
+                         skhd -k "ctrl - ${index}"
+
+shift + ctrl + alt - w : yabai -m space --destroy
+
+# 8. 多显示器操作
+ctrl + alt - left  : yabai -m display --focus prev || yabai -m display --focus last
+ctrl + alt - right : yabai -m display --focus next || yabai -m display --focus first
+
+shift + ctrl + alt - left  : yabai -m window --display prev; yabai -m display --focus prev
+shift + ctrl + alt - right : yabai -m window --display next; yabai -m display --focus next
+
+# 9. 服务管理（一键重启全部组件并同步 Metrix.Bar）
+ctrl + alt + cmd - r : yabai --restart-service && skhd --restart-service && brew services restart borders 2>/dev/null; "$HOME/.config/yabai/sync_metrix.sh"

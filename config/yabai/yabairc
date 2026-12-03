@@ -1,0 +1,110 @@
+#!/usr/bin/env sh
+
+# ==============================================================================
+# yabai 配置文件 (~/.config/yabai/yabairc) — 兼容 Apple Silicon & Intel
+# 文档: https://github.com/asmvik/yabai/wiki/Configuration
+# 修改后执行 `yabai --restart-service` 或按 Ctrl+Opt+Cmd+R 生效
+# ==============================================================================
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+YABAI_BIN="$(command -v yabai)"
+
+# ------------------------------------------------------------------------------
+# Scripting Addition（仅在已配置 /private/etc/sudoers.d/yabai 时自动免密加载）
+# ------------------------------------------------------------------------------
+if [ -f /private/etc/sudoers.d/yabai ] && [ -n "$YABAI_BIN" ]; then
+    load_sa() {
+        if ! sudo -n "$YABAI_BIN" --load-sa; then
+            osascript -e 'display notification "请在终端运行 yabai-fix-sa 更新 sudoers 校验值" with title "yabai Scripting Addition 加载失败"'
+        fi
+    }
+    yabai -m signal --add event=dock_did_restart action="sudo -n \"$YABAI_BIN\" --load-sa || osascript -e 'display notification \"请在终端运行 yabai-fix-sa 更新 sudoers 校验值\" with title \"yabai Scripting Addition 加载失败\"'"
+    load_sa
+fi
+
+# ------------------------------------------------------------------------------
+# 全局布局与窗口行为
+# ------------------------------------------------------------------------------
+yabai -m config \
+    external_bar                 off:40:0       \
+    menubar_opacity              1.0            \
+    mouse_follows_focus          off            \
+    focus_follows_mouse          off            \
+    display_arrangement_order    default        \
+    window_origin_display        default        \
+    window_placement             second_child   \
+    window_insertion_point       focused        \
+    window_zoom_persist          on             \
+    window_shadow                on             \
+    skip_window_focus_animation  off            \
+    window_animation_duration    0.0            \
+    window_animation_easing      ease_out_circ  \
+    window_opacity_duration      0.0            \
+    active_window_opacity        1.0            \
+    normal_window_opacity        0.92           \
+    window_opacity               off            \
+    insert_feedback_color        0xff89b4fa     \
+    split_ratio                  0.50           \
+    split_type                   auto           \
+    auto_balance                 off            \
+    layout                       bsp            \
+    top_padding                  6              \
+    bottom_padding               6              \
+    left_padding                 6              \
+    right_padding                6              \
+    window_gap                   6              \
+    mouse_modifier               fn             \
+    mouse_action1                move           \
+    mouse_action2                resize         \
+    mouse_drop_action            swap
+
+# ------------------------------------------------------------------------------
+# 窗口规则（manage=off 表示浮动，不参与平铺）
+# ------------------------------------------------------------------------------
+# 1. macOS 系统自带应用与通用设置/弹窗
+yabai -m rule --add app="^(System Settings|系统设置)$" manage=off
+yabai -m rule --add app="^(System Information|系统信息)$" manage=off
+yabai -m rule --add app="^(Activity Monitor|活动监视器)$" manage=off
+yabai -m rule --add app="^(Calculator|计算器)$" manage=off
+yabai -m rule --add app="^(Archive Utility|归档实用工具)$" manage=off
+yabai -m rule --add app="^(App Store|软件更新|Software Update)$" manage=off
+yabai -m rule --add app="^(Finder|访达)$" title="(Copy|Move|Info|Pref|拷贝|移动|简介|偏好设置|正在)" manage=off
+yabai -m rule --add title="^(Picture in Picture|画中画)$" manage=off
+yabai -m rule --add title="^(设置|偏好设置|Preferences|Settings|General|常规|关于.*|About .*)$" manage=off
+yabai -m rule --add subrole="AXSystemDialog" manage=off
+
+# 2. 常见菜单栏 / 效率工具 / 辅助类应用
+yabai -m rule --add app="^(Bob|BobHelper|Dropover|HapiGo|Maccy|PasteNow|MenubarX|Barbee)$" manage=off
+yabai -m rule --add app="^(AlDente|FlClash|Tailscale|Lunar|LunarBar|Longshot|One Switch|Setapp)$" manage=off
+yabai -m rule --add app="^(Karabiner-Elements|Karabiner-EventViewer|KeyStats|KeySteer|LockIME)$" manage=off
+yabai -m rule --add app="^(SuperCmd|Slidepad|SpaceLauncher|Switch|Swish|uPic|TextSniper|iPreview)$" manage=off
+yabai -m rule --add app="^(MacPacker|Zipic|PicLite|Motty|PortRadar|HazeOver|Finicky|Mole|ClipTyper)$" manage=off
+yabai -m rule --add app="^(RemoteMic|无线麦|网易叭哥说)$" manage=off
+
+# 3. 媒体与聊天子窗口
+yabai -m rule --add app="^IINA$" manage=off
+yabai -m rule --add app="^(WeChat|微信)$" title!="^(WeChat|微信)$" manage=off
+
+# 立即将上述规则应用到已打开的窗口
+yabai -m rule --apply
+
+# ------------------------------------------------------------------------------
+# 自动焦点接续（关闭窗口或退出应用后自动聚焦剩余窗口）
+# ------------------------------------------------------------------------------
+yabai -m signal --add event=window_destroyed action="yabai -m query --windows --window >/dev/null 2>&1 || yabai -m window --focus recent >/dev/null 2>&1 || yabai -m window --focus first >/dev/null 2>&1"
+yabai -m signal --add event=application_terminated action="yabai -m query --windows --window >/dev/null 2>&1 || yabai -m window --focus recent >/dev/null 2>&1 || yabai -m window --focus first >/dev/null 2>&1"
+
+# ------------------------------------------------------------------------------
+# Metrix.Bar 事件联动（桌面切换、窗口变化时实时刷新快照与菜单栏状态）
+# ------------------------------------------------------------------------------
+SYNC_METRIX="$HOME/.config/yabai/sync_metrix.sh"
+if [ -x "$SYNC_METRIX" ]; then
+    yabai -m signal --add event=space_changed action="$SYNC_METRIX"
+    yabai -m signal --add event=window_focused action="$SYNC_METRIX"
+    yabai -m signal --add event=window_created action="$SYNC_METRIX"
+    yabai -m signal --add event=window_destroyed action="$SYNC_METRIX"
+    yabai -m signal --add event=application_front_switched action="$SYNC_METRIX"
+    "$SYNC_METRIX" || true
+fi
+
+echo "yabai configuration loaded.."
