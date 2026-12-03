@@ -18,7 +18,10 @@ yabai-upgrade() {
     return 1
   fi
   if [ -f /private/etc/sudoers.d/yabai ]; then
-    if ! sudo -n "$(command -v yabai)" --load-sa 2>/dev/null; then
+    local yabai_bin hash
+    yabai_bin="$(command -v yabai)"
+    hash="$(shasum -a 256 "$yabai_bin" | awk '{print $1}')"
+    if ! grep -Fq "sha256:${hash}" /private/etc/sudoers.d/yabai 2>/dev/null; then
       yabai-fix-sa
     else
       yabai --restart-service

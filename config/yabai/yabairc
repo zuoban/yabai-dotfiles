@@ -11,14 +11,18 @@ YABAI_BIN="$(command -v yabai)"
 
 # ------------------------------------------------------------------------------
 # Scripting Addition（仅在已配置 /private/etc/sudoers.d/yabai 时自动免密加载）
+# 仅当 sudo 本身因哈希过期拒绝免密时弹窗提醒，避免 macOS 27 部分特性返回 1 导致误报
 # ------------------------------------------------------------------------------
 if [ -f /private/etc/sudoers.d/yabai ] && [ -n "$YABAI_BIN" ]; then
     load_sa() {
-        if ! sudo -n "$YABAI_BIN" --load-sa; then
-            osascript -e 'display notification "请在终端运行 yabai-fix-sa 更新 sudoers 校验值" with title "yabai Scripting Addition 加载失败"'
-        fi
+        sa_err="$(sudo -n "$YABAI_BIN" --load-sa 2>&1)"
+        case "$sa_err" in
+            *sudo:*|*password*)
+                osascript -e 'display notification "请在终端运行 yabai-fix-sa 更新 sudoers 校验值" with title "yabai sudoers 校验已过期"'
+                ;;
+        esac
     }
-    yabai -m signal --add event=dock_did_restart action="sudo -n \"$YABAI_BIN\" --load-sa || osascript -e 'display notification \"请在终端运行 yabai-fix-sa 更新 sudoers 校验值\" with title \"yabai Scripting Addition 加载失败\"'"
+    yabai -m signal --add event=dock_did_restart action="sa_err=\$(sudo -n \"$YABAI_BIN\" --load-sa 2>&1); case \"\$sa_err\" in *sudo:*|*password*) osascript -e 'display notification \"请在终端运行 yabai-fix-sa 更新 sudoers 校验值\" with title \"yabai sudoers 校验已过期\"' ;; esac"
     load_sa
 fi
 
